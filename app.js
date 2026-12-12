@@ -1036,13 +1036,21 @@ const $=s=>document.querySelector(s);
                     el.style.touchAction='none';
                     el.style.cursor=this.editMode?'move':'default';
                     if(this.selectedAnnotation===a.id)el.classList.add('selected');
+                    const handle=document.createElement('span');
+                    handle.title='Изменить размер текстового поля';
+                    Object.assign(handle.style,{position:'absolute',right:'-7px',bottom:'-7px',width:'16px',height:'16px',background:'#1685ff',border:'2px solid white',borderRadius:'4px',boxSizing:'border-box',cursor:'nwse-resize',touchAction:'none',zIndex:'2'});
+                    // Only the selected text field shows its resize handle.
+                    const syncHandle=()=>{handle.style.display=this.editMode&&el.classList.contains('selected')?'block':'none';};
+                    el.appendChild(handle);syncHandle();
+                    const observer=new MutationObserver(syncHandle);
+                    observer.observe(el,{attributes:true,attributeFilter:['class']});
                     let drag=null,lastTap=0;
                     el.addEventListener('pointerdown',e=>{
                         if(!this.editMode||this.deleteHighlightMode||e.button!==0)return;
                         e.preventDefault();e.stopPropagation();
                         $$('.annotation.selected').forEach(n=>n.classList.remove('selected'));
                         el.classList.add('selected');this.selectedAnnotation=a.id;
-                        drag={id:e.pointerId,x:e.clientX,y:e.clientY,left:parseFloat(el.style.left),top:parseFloat(el.style.top),moved:false};
+                        drag={id:e.pointerId,x:e.clientX,y:e.clientY,left:parseFloat(el.style.left),top:parseFloat(el.style.top),width:el.offsetWidth,height:el.offsetHeight,resize:e.target===handle,moved:false};
                         el.setPointerCapture(e.pointerId);
                     });
                     el.addEventListener('pointermove',e=>{
@@ -1050,20 +1058,31 @@ const $=s=>document.querySelector(s);
                         const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
                         if(Math.hypot(dx,dy)>4)drag.moved=true;
                         if(!drag.moved)return;
+                        if(drag.resize){
+                            el.style.width=Math.max(24,Math.min(cw-drag.left,drag.width+dx))+'px';
+                            el.style.minHeight=Math.max(16,Math.min(ch-drag.top,drag.height+dy))+'px';
+                            return;
+                        }
                         el.style.left=Math.max(0,Math.min(cw-el.offsetWidth,drag.left+dx))+'px';
                         el.style.top=Math.max(0,Math.min(ch-el.offsetHeight,drag.top+dy))+'px';
                     });
                     el.addEventListener('pointerup',e=>{
                         if(!drag||drag.id!==e.pointerId)return;
                         e.stopPropagation();
-                        const moved=drag.moved;drag=null;
+                        const {moved,resize}=drag;drag=null;
                         if(moved){
                             const before={...a};
+                            if(resize){
+                                a.w=parseFloat(el.style.width)/scale;
+                                a.h=parseFloat(el.style.minHeight)/scale;
+                                if(typeof a.normW==='number')a.normW=parseFloat(el.style.width)/cw;
+                                if(typeof a.normH==='number')a.normH=parseFloat(el.style.minHeight)/ch;
+                            }
                             a.x=parseFloat(el.style.left)/scale;a.y=parseFloat(el.style.top)/scale;
                             if(typeof a.normX==='number')a.normX=parseFloat(el.style.left)/cw;
                             if(typeof a.normY==='number')a.normY=parseFloat(el.style.top)/ch;
                             this.recordTextChange(before,a);lastTap=0;
-                        }else if(Date.now()-lastTap<350){lastTap=0;this.editTextAnnotation(a);}
+                        }else if(resize){lastTap=0;}else if(Date.now()-lastTap<350){lastTap=0;this.editTextAnnotation(a);}
                         else lastTap=Date.now();
                     });
                     el.addEventListener('pointercancel',()=>{if(drag){drag=null;this.renderAnnotations();}});
