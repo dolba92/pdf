@@ -277,6 +277,7 @@ const $=s=>document.querySelector(s);
                 if(self.currentTool==='text'){
                     $('#textModal').style.display='flex';
                     $('#addTextInput').value='';
+                    delete $('#textModal').dataset.editId;
                     $('#textModal').dataset.x=p.x;
                     $('#textModal').dataset.y=p.y;
                     return;
@@ -768,7 +769,8 @@ const $=s=>document.querySelector(s);
             if(!this.pdfDoc)return;
             if(this._renderTask){try{this._renderTask.cancel();}catch(e){}this._renderTask=null;}
             if(!this._pageCache)this._pageCache={};
-            const key=num+'_'+this.zoom+'_'+this.rotation;
+            const density=Math.max(2,window.devicePixelRatio||1);
+            const key=num+'_'+this.zoom+'_'+this.rotation+'_'+density;
             if(this._pageCache[key]){
                 const cached=this._pageCache[key];
                 const canvas=$('#pdfCanvas');
@@ -776,8 +778,9 @@ const $=s=>document.querySelector(s);
                 canvas.height=cached.height;
                 canvas.getContext('2d').drawImage(cached,0,0);
                 const container=$('#pdfCanvasContainer');
-                container.style.width=cached.width+'px';
-                container.style.height=cached.height+'px';
+                canvas.style.width=container.style.width=cached.cssWidth+'px';
+                canvas.style.height=container.style.height=cached.cssHeight+'px';
+                canvas.style.imageRendering='auto';
                 this.renderAnnotations();
                 await this.renderPdfLinks(num);
                 return;
@@ -788,14 +791,20 @@ const $=s=>document.querySelector(s);
                 const canvas=$('#pdfCanvas');
                 const ctx=canvas.getContext('2d');
                 const offscreen=document.createElement('canvas');
-                offscreen.width=vp.width;
-                offscreen.height=vp.height;
+                const ratio=Math.min(density,Math.sqrt(16000000/(vp.width*vp.height)),8192/vp.width,8192/vp.height);
+                offscreen.width=Math.ceil(vp.width*ratio);
+                offscreen.height=Math.ceil(vp.height*ratio);
+                offscreen.cssWidth=vp.width;
+                offscreen.cssHeight=vp.height;
                 const offCtx=offscreen.getContext('2d');
-                this._renderTask=page.render({canvasContext:offCtx,viewport:vp});
+                this._renderTask=page.render({canvasContext:offCtx,viewport:vp,transform:[ratio,0,0,ratio,0,0]});
                 await this._renderTask.promise;
                 this._renderTask=null;
-                canvas.width=vp.width;
-                canvas.height=vp.height;
+                canvas.width=offscreen.width;
+                canvas.height=offscreen.height;
+                canvas.style.width=vp.width+'px';
+                canvas.style.height=vp.height+'px';
+                canvas.style.imageRendering='auto';
                 ctx.drawImage(offscreen,0,0);
 
                 const container=$('#pdfCanvasContainer');
@@ -805,7 +814,7 @@ const $=s=>document.querySelector(s);
                 this._pageCache[key]=offscreen;
 
                 const cacheKeys=Object.keys(this._pageCache);
-                if(cacheKeys.length>30){
+                if(cacheKeys.length>4){
                     delete this._pageCache[cacheKeys[0]];
                 }
 
@@ -1021,6 +1030,44 @@ const $=s=>document.querySelector(s);
                     el.style.fontSize=((a.fontSize||14)*scale)+'px';
                     el.style.whiteSpace='pre-wrap';
                     el.style.padding=(2*scale)+'px '+(4*scale)+'px';
+                    el.style.height='auto';
+                    el.style.minHeight=h+'px';
+                    el.style.overflowWrap='anywhere';
+                    el.style.touchAction='none';
+                    el.style.cursor=this.editMode?'move':'default';
+                    if(this.selectedAnnotation===a.id)el.classList.add('selected');
+                    let drag=null,lastTap=0;
+                    el.addEventListener('pointerdown',e=>{
+                        if(!this.editMode||this.deleteHighlightMode||e.button!==0)return;
+                        e.preventDefault();e.stopPropagation();
+                        $$('.annotation.selected').forEach(n=>n.classList.remove('selected'));
+                        el.classList.add('selected');this.selectedAnnotation=a.id;
+                        drag={id:e.pointerId,x:e.clientX,y:e.clientY,left:parseFloat(el.style.left),top:parseFloat(el.style.top),moved:false};
+                        el.setPointerCapture(e.pointerId);
+                    });
+                    el.addEventListener('pointermove',e=>{
+                        if(!drag||drag.id!==e.pointerId)return;
+                        const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+                        if(Math.hypot(dx,dy)>4)drag.moved=true;
+                        if(!drag.moved)return;
+                        el.style.left=Math.max(0,Math.min(cw-el.offsetWidth,drag.left+dx))+'px';
+                        el.style.top=Math.max(0,Math.min(ch-el.offsetHeight,drag.top+dy))+'px';
+                    });
+                    el.addEventListener('pointerup',e=>{
+                        if(!drag||drag.id!==e.pointerId)return;
+                        e.stopPropagation();
+                        const moved=drag.moved;drag=null;
+                        if(moved){
+                            const before={...a};
+                            a.x=parseFloat(el.style.left)/scale;a.y=parseFloat(el.style.top)/scale;
+                            if(typeof a.normX==='number')a.normX=parseFloat(el.style.left)/cw;
+                            if(typeof a.normY==='number')a.normY=parseFloat(el.style.top)/ch;
+                            this.recordTextChange(before,a);lastTap=0;
+                        }else if(Date.now()-lastTap<350){lastTap=0;this.editTextAnnotation(a);}
+                        else lastTap=Date.now();
+                    });
+                    el.addEventListener('pointercancel',()=>{if(drag){drag=null;this.renderAnnotations();}});
+
                 }else if(a.type==='highlight'){
                     el.style.background=(a.color||'#FFEB3B')+'55';
                 }else if(a.type==='underline'){
@@ -1080,13 +1127,16 @@ const $=s=>document.querySelector(s);
                 wrapper.style.cssText='width:max-content;margin:8px auto;';
                 wrapper.dataset.page=i;
                 const canvas=document.createElement('canvas');
-                canvas.width=Math.ceil(vp.width);
-                canvas.height=Math.ceil(vp.height);
-                canvas.style.cssText='display:block;box-shadow:0 2px 12px rgba(0,0,0,.3)';
+                const ratio=Math.min(Math.max(2,window.devicePixelRatio||1),Math.sqrt(12000000/(vp.width*vp.height)),8192/vp.width,8192/vp.height);
+                canvas.width=Math.ceil(vp.width*ratio);
+                canvas.height=Math.ceil(vp.height*ratio);
+                canvas.style.cssText='display:block;flex:none;image-rendering:auto;box-shadow:0 2px 12px rgba(0,0,0,.3)';
+                canvas.style.width=vp.width+'px';
+                canvas.style.height=vp.height+'px';
                 wrapper.appendChild(canvas);
                 viewer.appendChild(wrapper);
                 try{
-                    await page.render({canvasContext:canvas.getContext('2d'),viewport:vp}).promise;
+                    await page.render({canvasContext:canvas.getContext('2d'),viewport:vp,transform:[ratio,0,0,ratio,0,0]}).promise;
                 }catch(e){
                     if(token===this._viewRenderToken)console.error('Continuous render error',e);
                 }
@@ -1111,12 +1161,15 @@ const $=s=>document.querySelector(s);
                 if(token!==this._viewRenderToken)return;
                 const vp=page.getViewport({scale:this.zoom,rotation:this.rotation});
                 const canvas=document.createElement('canvas');
-                canvas.width=Math.ceil(vp.width);
-                canvas.height=Math.ceil(vp.height);
-                canvas.style.cssText='display:block;box-shadow:0 2px 12px rgba(0,0,0,.3)';
+                const ratio=Math.min(Math.max(2,window.devicePixelRatio||1),Math.sqrt(12000000/(vp.width*vp.height)),8192/vp.width,8192/vp.height);
+                canvas.width=Math.ceil(vp.width*ratio);
+                canvas.height=Math.ceil(vp.height*ratio);
+                canvas.style.cssText='display:block;flex:none;image-rendering:auto;box-shadow:0 2px 12px rgba(0,0,0,.3)';
+                canvas.style.width=vp.width+'px';
+                canvas.style.height=vp.height+'px';
                 spread.appendChild(canvas);
                 try{
-                    await page.render({canvasContext:canvas.getContext('2d'),viewport:vp}).promise;
+                    await page.render({canvasContext:canvas.getContext('2d'),viewport:vp,transform:[ratio,0,0,ratio,0,0]}).promise;
                 }catch(e){
                     if(token===this._viewRenderToken)console.error('Double render error',e);
                 }
@@ -1347,6 +1400,7 @@ const $=s=>document.querySelector(s);
             if(this.currentTool==='text'){
                 $('#textModal').style.display='flex';
                 $('#addTextInput').value='';
+                    delete $('#textModal').dataset.editId;
                 $('#textModal').dataset.x=x;
                 $('#textModal').dataset.y=y;
                 return;
@@ -1357,11 +1411,32 @@ const $=s=>document.querySelector(s);
             this.renderAnnotations();
         },
 
+        recordTextChange(before,after){
+            this.history=this.history.slice(0,this.historyIndex+1);
+            this.history.push({action:'update',before:{...before},data:{...after}});
+            this.historyIndex++;this.saveAnnotations();
+        },
+
+        editTextAnnotation(a){
+            const modal=$('#textModal');modal.dataset.editId=a.id;
+            $('#addTextInput').value=a.text||'';
+            $('#textColor').value=a.color||'#000000';
+            $('#textFontSize').value=a.fontSize||14;
+            modal.style.display='flex';
+        },
+
         saveTextAnnotation(){
             const x=parseFloat($('#textModal').dataset.x);
             const y=parseFloat($('#textModal').dataset.y);
             const text=$('#addTextInput').value;
             if(!text.trim())return;
+            const editId=$('#textModal').dataset.editId;
+            if(editId){
+                const a=this.annotations.find(a=>a.id===editId);
+                if(a){const before={...a};a.text=text;a.color=$('#textColor').value;a.fontSize=parseInt($('#textFontSize').value)||14;this.recordTextChange(before,a);}
+                delete $('#textModal').dataset.editId;
+                $('#textModal').style.display='none';this.renderAnnotations();return;
+            }
             const ann={id:'ann_'+Date.now(),type:'text',page:this.currentPage,x,y,w:200,h:30,color:$('#textColor').value,text,fontSize:parseInt($('#textFontSize').value)||14,zoom:this.zoom};
             this.pushAnnotation(ann);
             this.renderAnnotations();
@@ -1379,7 +1454,8 @@ const $=s=>document.querySelector(s);
         undo(){
             if(this.historyIndex<0)return;
             const h=this.history[this.historyIndex];
-            if(h.action==='add'){
+            if(h.action==='update'){this.annotations=this.annotations.map(a=>a.id===h.data.id?{...h.before}:a);}
+            else if(h.action==='add'){
                 this.annotations=this.annotations.filter(a=>a.id!==h.data.id);
             }else if(h.action==='delete'){
                 this.annotations.push(h.data);
@@ -1393,7 +1469,8 @@ const $=s=>document.querySelector(s);
             if(this.historyIndex>=this.history.length-1)return;
             this.historyIndex++;
             const h=this.history[this.historyIndex];
-            if(h.action==='add'){
+            if(h.action==='update'){this.annotations=this.annotations.map(a=>a.id===h.data.id?{...h.data}:a);}
+            else if(h.action==='add'){
                 this.annotations.push(h.data);
             }else if(h.action==='delete'){
                 this.annotations=this.annotations.filter(a=>a.id!==h.data.id);
