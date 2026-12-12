@@ -577,7 +577,10 @@ const $=s=>document.querySelector(s);
                 style.textContent=`
                     #pdfCanvasContainer {
                         position: relative;
+                        flex: none;
+                        max-width: none;
                     }
+                    #pdfCanvas { max-width: none; max-height: none; }
                     #annotationsLayer {
                         z-index: 5;
                     }
@@ -769,6 +772,8 @@ const $=s=>document.querySelector(s);
             if(!this.pdfDoc)return;
             if(this._renderTask){try{this._renderTask.cancel();}catch(e){}this._renderTask=null;}
             if(!this._pageCache)this._pageCache={};
+            const renderToken=this._singleRenderToken=(this._singleRenderToken||0)+1;
+            const zoom=this.zoom, rotation=this.rotation;
             const density=Math.max(2,window.devicePixelRatio||1);
             const key=num+'_'+this.zoom+'_'+this.rotation+'_'+density;
             if(this._pageCache[key]){
@@ -787,7 +792,8 @@ const $=s=>document.querySelector(s);
             }
             try{
                 const page=await this.pdfDoc.getPage(num);
-                const vp=page.getViewport({scale:this.zoom,rotation:this.rotation});
+                if(renderToken!==this._singleRenderToken||this.viewMode!=='single')return;
+                const vp=page.getViewport({scale:zoom,rotation});
                 const canvas=$('#pdfCanvas');
                 const ctx=canvas.getContext('2d');
                 const offscreen=document.createElement('canvas');
@@ -799,6 +805,7 @@ const $=s=>document.querySelector(s);
                 const offCtx=offscreen.getContext('2d');
                 this._renderTask=page.render({canvasContext:offCtx,viewport:vp,transform:[ratio,0,0,ratio,0,0]});
                 await this._renderTask.promise;
+                if(renderToken!==this._singleRenderToken||this.viewMode!=='single')return;
                 this._renderTask=null;
                 canvas.width=offscreen.width;
                 canvas.height=offscreen.height;
@@ -968,8 +975,8 @@ const $=s=>document.querySelector(s);
             layer.style.pointerEvents=this.editMode?'auto':'none';
 
             const container=$('#pdfCanvasContainer');
-            const cw=container.clientWidth||parseFloat(container.style.width)||1;
-            const ch=container.clientHeight||parseFloat(container.style.height)||1;
+            const cw=parseFloat(container.style.width)||container.clientWidth||1;
+            const ch=parseFloat(container.style.height)||container.clientHeight||1;
 
             this.annotations.filter(a=>a.page===this.currentPage).forEach(a=>{
                 const baseZoom=a.zoom||this.zoom;
@@ -1197,6 +1204,7 @@ const $=s=>document.querySelector(s);
 
         setViewMode(mode){
             if(!this.pdfDoc)return;
+            this._singleRenderToken=(this._singleRenderToken||0)+1;
             this._viewRenderToken=(this._viewRenderToken||0)+1;
             if(this._renderTask){try{this._renderTask.cancel();}catch(e){}this._renderTask=null;}
             const viewer=$('#pdfViewer');
@@ -1463,6 +1471,12 @@ const $=s=>document.querySelector(s);
         },
 
         pushAnnotation(ann){
+            const c=$('#pdfCanvasContainer');
+            const w=c&&parseFloat(c.style.width),h=c&&parseFloat(c.style.height);
+            if(w>0&&h>0){
+                if(ann.type==='draw')ann.normPoints=ann.points.map(p=>({x:p.x/w,y:p.y/h}));
+                else {ann.normX=ann.x/w;ann.normY=ann.y/h;ann.normW=ann.w/w;ann.normH=ann.h/h;}
+            }
             this.history=this.history.slice(0,this.historyIndex+1);
             this.annotations.push(ann);
             this.history.push({action:'add',data:ann});
@@ -1515,8 +1529,8 @@ const $=s=>document.querySelector(s);
             const container=$('#pdfCanvasContainer');
             if(!container||!this.pdfDoc)return;
 
-            const w=container.clientWidth||parseFloat(container.style.width)||1;
-            const h=container.clientHeight||parseFloat(container.style.height)||1;
+            const w=parseFloat(container.style.width)||container.clientWidth||1;
+            const h=parseFloat(container.style.height)||container.clientHeight||1;
 
             this.annotations.forEach(a=>{
                 if(a.page!==this.currentPage)return;
@@ -1526,19 +1540,26 @@ const $=s=>document.querySelector(s);
 
                 if(a.type==='draw'&&Array.isArray(a.points)){
                     const pts=a.points.map(p=>({x:p.x*scale,y:p.y*scale}));
-                    a.normPoints=pts.map(p=>({x:p.x/w,y:p.y/h}));
+                    if(!Array.isArray(a.normPoints))a.normPoints=pts.map(p=>({x:p.x/w,y:p.y/h}));
+                    a.points=a.normPoints.map(p=>({x:p.x*w,y:p.y*h}));
                 }else{
                     const x=(a.x||0)*scale;
                     const y=(a.y||0)*scale;
                     const aw=(a.w||0)*scale;
                     const ah=(a.h||0)*scale;
 
-                    a.normX=x/w;
-                    a.normY=y/h;
-                    a.normW=aw/w;
-                    a.normH=ah/h;
+                    if(typeof a.normX!=='number')a.normX=x/w;
+                    a.x=a.normX*w;
+                    if(typeof a.normY!=='number')a.normY=y/h;
+                    a.y=a.normY*h;
+                    if(typeof a.normW!=='number')a.normW=aw/w;
+                    a.w=a.normW*w;
+                    if(typeof a.normH!=='number')a.normH=ah/h;
+                    a.h=a.normH*h;
                 }
 
+                if(a.fontSize)a.fontSize*=scale;
+                if(a.size)a.size*=scale;
                 a.zoom=this.zoom;
             });
 
