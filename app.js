@@ -587,8 +587,8 @@ const $=s=>document.querySelector(s);
                     #pdfLinkLayer {
                         z-index: 30;
                     }
-                    #pdfLinkLayer .pdf-link-hotspot {
-                        pointer-events: auto !important;
+                    .pdf-link-layer .pdf-link-hotspot {
+                        pointer-events: auto;
                     }
                     #annotationsLayer .annotation.selected {
                         outline: 2px solid #007AFF;
@@ -739,6 +739,7 @@ const $=s=>document.querySelector(s);
                 if(linkLayer){
                     linkLayer.style.pointerEvents='none';
                     linkLayer.style.zIndex='1';
+                    linkLayer.querySelectorAll('a').forEach(a=>a.style.pointerEvents='none');
                 }
             }else{
                 tb.style.display='none';
@@ -749,8 +750,9 @@ const $=s=>document.querySelector(s);
                     annLayer.style.cursor='';
                 }
                 if(linkLayer){
-                    linkLayer.style.pointerEvents='auto';
+                    linkLayer.style.pointerEvents='none';
                     linkLayer.style.zIndex='30';
+                    linkLayer.querySelectorAll('a').forEach(a=>a.style.pointerEvents='auto');
                 }
                 this.deleteHighlightMode=false;
                 const deleteHighlightBtn=$('#btnDeleteHighlight');
@@ -773,6 +775,7 @@ const $=s=>document.querySelector(s);
             if(this._renderTask){try{this._renderTask.cancel();}catch(e){}this._renderTask=null;}
             if(!this._pageCache)this._pageCache={};
             const renderToken=this._singleRenderToken=(this._singleRenderToken||0)+1;
+            const oldLinks=$('#pdfLinkLayer');if(oldLinks){oldLinks.replaceChildren();oldLinks.parentElement._linkToken=(oldLinks.parentElement._linkToken||0)+1;}
             const zoom=this.zoom, rotation=this.rotation;
             const density=Math.max(2,window.devicePixelRatio||1);
             const key=num+'_'+this.zoom+'_'+this.rotation+'_'+density;
@@ -830,16 +833,17 @@ const $=s=>document.querySelector(s);
             }catch(e){if(e.message&&(e.message.includes('cancel')||e.message.includes('Todo')))return;console.error('Render error',e);}
         },
 
-        async renderPdfLinks(num){
+        async renderPdfLinks(num, container=$('#pdfCanvasContainer'), viewport=null){
             if(!this.pdfDoc)return;
 
-            const container=$('#pdfCanvasContainer');
             if(!container)return;
-
-            let layer=$('#pdfLinkLayer');
+            const doc=this.pdfDoc;
+            const single=container.id==='pdfCanvasContainer';
+            const token=container._linkToken=(container._linkToken||0)+1;
+            let layer=container.querySelector('.pdf-link-layer');
             if(!layer){
                 layer=document.createElement('div');
-                layer.id='pdfLinkLayer';
+                if(single)layer.id='pdfLinkLayer';
                 layer.className='pdf-link-layer';
                 Object.assign(layer.style,{
                     position:'absolute',
@@ -853,17 +857,22 @@ const $=s=>document.querySelector(s);
             }
 
             layer.innerHTML='';
-            layer.style.width=container.style.width;
-            layer.style.height=container.style.height;
-            layer.style.zIndex=this.editMode?'1':'30';
-            layer.style.pointerEvents=this.editMode?'none':'auto';
+            layer.style.width='100%';
+            layer.style.height='100%';
+            layer.style.zIndex=single&&this.editMode?'1':'30';
+            layer.style.pointerEvents='none';
 
             const self=this;
 
             const addHotspot=(left,top,width,height,url,dest,title)=>{
                 if(width<2||height<2)return;
 
-                const hotspot=document.createElement('div');
+                const hotspot=document.createElement('a');
+                let safeUrl=null;
+                if(url){try{const u=new URL(/^www\./i.test(url.trim())?'https://'+url.trim():url.trim());if(['http:','https:','mailto:','tel:'].includes(u.protocol))safeUrl=u.href;}catch(e){}}
+                if(!safeUrl&&!dest)return;
+                hotspot.href=safeUrl||'#';
+                if(safeUrl){hotspot.target='_blank';hotspot.rel='noopener noreferrer';}
                 hotspot.className='pdf-link-hotspot';
                 hotspot.title=title||url||'Открыть ссылку';
 
@@ -877,7 +886,7 @@ const $=s=>document.querySelector(s);
                     cursor:'pointer',
                     background:'rgba(0,0,0,0)',
                     zIndex:'31',
-                    pointerEvents:'auto'
+                    pointerEvents:single&&self.editMode?'none':'auto'
                 });
 
                 hotspot.addEventListener('pointerdown',e=>{
@@ -885,26 +894,17 @@ const $=s=>document.querySelector(s);
                 });
 
                 hotspot.addEventListener('click',async e=>{
-                    e.preventDefault();
                     e.stopPropagation();
-
-                    if(url){
-                        let finalUrl=url.trim();
-                        if(/^www\./i.test(finalUrl))finalUrl='https://'+finalUrl;
-                        try{
-                            window.open(finalUrl,'_blank');
-                        }catch(err){
-                            location.href=finalUrl;
-                        }
-                        return;
-                    }
+                    if(single&&self.editMode){e.preventDefault();return;}
+                    if(safeUrl)return;
+                    e.preventDefault();
 
                     if(dest){
                         try{
                             let resolved=dest;
                             if(typeof resolved==='string')resolved=await self.pdfDoc.getDestination(resolved);
                             if(!resolved)return;
-                            const pageIndex=await self.pdfDoc.getPageIndex(resolved[0]);
+                            const pageIndex=typeof resolved[0]==='number'?resolved[0]:await doc.getPageIndex(resolved[0]);
                             self.goToPage(pageIndex+1);
                         }catch(err){
                             console.log('PDF internal link error',err);
@@ -916,11 +916,13 @@ const $=s=>document.querySelector(s);
             };
 
             try{
-                const page=await this.pdfDoc.getPage(num);
-                const viewport=page.getViewport({scale:this.zoom,rotation:this.rotation});
+                const page=await doc.getPage(num);
+                viewport=viewport||page.getViewport({scale:this.zoom,rotation:this.rotation});
+                const valid=()=>this.pdfDoc===doc&&container._linkToken===token&&container.isConnected&&(!single||this.currentPage===num&&this.viewMode==='single');
 
                 /* 1. Настоящие PDF-аннотации ссылок */
                 const annotations=await page.getAnnotations({intent:'display'});
+                if(!valid())return;
                 for(const ann of annotations){
                     if(ann.subtype!=='Link'||!ann.rect)continue;
 
@@ -940,6 +942,7 @@ const $=s=>document.querySelector(s);
 
                 /* 2. Если в PDF ссылка просто напечатана текстом, делаем её кликабельной сами */
                 const tc=await page.getTextContent();
+                if(!valid())return;
                 const urlRe=/((?:https?:\/\/|www\.)[^\s<>"']+)/ig;
 
                 for(const item of tc.items){
@@ -1150,7 +1153,7 @@ const $=s=>document.querySelector(s);
                 const vp=page.getViewport({scale:this.zoom,rotation:this.rotation});
                 const wrapper=document.createElement('div');
                 wrapper.className='continuous-page';
-                wrapper.style.cssText='width:max-content;margin:8px auto;';
+                wrapper.style.cssText='position:relative;width:max-content;margin:8px auto;';
                 wrapper.dataset.page=i;
                 const canvas=document.createElement('canvas');
                 const ratio=Math.min(Math.max(2,window.devicePixelRatio||1),Math.sqrt(12000000/(vp.width*vp.height)),8192/vp.width,8192/vp.height);
@@ -1163,6 +1166,7 @@ const $=s=>document.querySelector(s);
                 viewer.appendChild(wrapper);
                 try{
                     await page.render({canvasContext:canvas.getContext('2d'),viewport:vp,transform:[ratio,0,0,ratio,0,0]}).promise;
+                    if(token===this._viewRenderToken)await this.renderPdfLinks(i,wrapper,vp);
                 }catch(e){
                     if(token===this._viewRenderToken)console.error('Continuous render error',e);
                 }
@@ -1193,9 +1197,13 @@ const $=s=>document.querySelector(s);
                 canvas.style.cssText='display:block;flex:none;image-rendering:auto;box-shadow:0 2px 12px rgba(0,0,0,.3)';
                 canvas.style.width=vp.width+'px';
                 canvas.style.height=vp.height+'px';
-                spread.appendChild(canvas);
+                const wrapper=document.createElement('div');
+                wrapper.style.cssText='position:relative;flex:none;width:'+vp.width+'px;height:'+vp.height+'px';
+                wrapper.appendChild(canvas);
+                spread.appendChild(wrapper);
                 try{
                     await page.render({canvasContext:canvas.getContext('2d'),viewport:vp,transform:[ratio,0,0,ratio,0,0]}).promise;
+                    if(token===this._viewRenderToken)await this.renderPdfLinks(i,wrapper,vp);
                 }catch(e){
                     if(token===this._viewRenderToken)console.error('Double render error',e);
                 }
