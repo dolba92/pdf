@@ -70,8 +70,12 @@ const $=s=>document.querySelector(s);
             $('#btnNextPage').addEventListener('click',()=>self.goToPage(self.currentPage+1));
             $('#pageInput').addEventListener('change',e=>self.goToPage(parseInt(e.target.value)||1));
 
-            $('#btnZoomIn').addEventListener('click',()=>self.setZoom(self.zoom*1.25));
-            $('#btnZoomOut').addEventListener('click',()=>self.setZoom(self.zoom/1.25));
+            $('#btnZoomIn').addEventListener('click',()=>self.stepZoom(1));
+            $('#btnZoomOut').addEventListener('click',()=>self.stepZoom(-1));
+            const zoomSelect=$('#zoomSelect');
+            zoomSelect.replaceChildren(new Option('По ширине','fit-width'),new Option('По странице','fit-page'));
+            for(let pct=25;pct<=500;pct+=5)zoomSelect.add(new Option(pct+'%',String(pct)));
+            zoomSelect.value='100';
             $('#zoomSelect').addEventListener('change',e=>{
                 const v=e.target.value;
                 if(v==='fit-width'||v==='fit-page'){self.zoomMode=v;self.fitPage();}
@@ -179,8 +183,8 @@ const $=s=>document.querySelector(s);
             $('#barPrev').addEventListener('click',()=>self.goToPage(self.currentPage-1));
             $('#barNext').addEventListener('click',()=>self.goToPage(self.currentPage+1));
             $('#barPageInput').addEventListener('change',e=>self.goToPage(parseInt(e.target.value)||1));
-            $('#barZoomIn').addEventListener('click',()=>self.setZoom(self.zoom*1.25));
-            $('#barZoomOut').addEventListener('click',()=>self.setZoom(self.zoom/1.25));
+            $('#barZoomIn').addEventListener('click',()=>self.stepZoom(1));
+            $('#barZoomOut').addEventListener('click',()=>self.stepZoom(-1));
 
             $('#sidebarOverlay').addEventListener('click',()=>self.toggleSidebar());
 
@@ -201,10 +205,10 @@ const $=s=>document.querySelector(s);
                 if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.target.matches('input,textarea,select')){
                     if(e.key==='+'||e.key==='='){
                         e.preventDefault();
-                        self.setZoom(self.zoom*1.25);
+                        self.stepZoom(1);
                     }else if(e.key==='-'||e.key==='_'){
                         e.preventDefault();
-                        self.setZoom(self.zoom/1.25);
+                        self.stepZoom(-1);
                     }
                 }
             });
@@ -1237,10 +1241,15 @@ const $=s=>document.querySelector(s);
             }
         },
 
+        stepZoom(direction){
+            const units=this.zoom*20;
+            const next=direction>0?Math.floor(units+1e-8)+1:Math.ceil(units-1e-8)-1;
+            this.setZoom(next/20);
+        },
+
         setZoom(z){
             this.zoom=Math.max(0.25,Math.min(5,z));
             this.zoomMode='custom';
-            document.getElementById('zoomSelect').value='custom';
             this.updateZoomDisplay();
             if(this.viewMode==='continuous')this.renderContinuous();
             else if(this.viewMode==='double')this.renderDouble();
@@ -1274,6 +1283,18 @@ const $=s=>document.querySelector(s);
             const pct=Math.round(this.zoom*100);
             document.getElementById('zoomValue').textContent=pct+'%';
             document.getElementById('barZoomValue').textContent=pct+'%';
+            const select=$('#zoomSelect');
+            const old=select.querySelector('option[data-custom-zoom]');
+            if(old)old.remove();
+            if(this.zoomMode==='fit-width'||this.zoomMode==='fit-page')select.value=this.zoomMode;
+            else{
+                if(!Array.from(select.options).some(o=>o.value===String(pct))){
+                    const option=new Option(pct+'%',String(pct));
+                    option.dataset.customZoom='1';
+                    select.add(option);
+                }
+                select.value=String(pct);
+            }
         },
 
         updateProgress(){
