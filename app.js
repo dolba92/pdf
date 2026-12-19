@@ -592,6 +592,18 @@ const $=s=>document.querySelector(s);
                         flex: none;
                         max-width: none;
                     }
+                    #pdfViewer:has(> #pdfCanvasContainer.wide-pan)::before,
+                    #pdfViewer:has(> #pdfCanvasContainer.wide-pan)::after {
+                        content: '';
+                        display: block;
+                        flex: 0 0 75%;
+                        height: 1px;
+                        pointer-events: none;
+                    }
+                    #pdfViewer > #pdfCanvasContainer.wide-pan {
+                        margin-left: 0;
+                        margin-right: 0;
+                    }
                     #pdfCanvas { max-width: none; max-height: none; }
                     #annotationsLayer {
                         z-index: 5;
@@ -700,6 +712,9 @@ const $=s=>document.querySelector(s);
             document.getElementById('homeScreen').style.display='flex';
             document.getElementById('readerScreen').style.display='none';
             document.getElementById('bottomBar').style.display='none';
+            if(this._singlePageContainer)this._singlePageContainer.classList.remove('wide-pan');
+            const panContainer=$('#pdfCanvasContainer');
+            if(panContainer)panContainer.classList.remove('wide-pan');
             this.pdfDoc=null;
             this.editMode=false;
             document.getElementById('editToolbar').style.display='none';
@@ -782,6 +797,18 @@ const $=s=>document.querySelector(s);
             }
         },
 
+        updateWidePan(container){
+            const viewer=$('#pdfViewer');
+            const enabled=this.viewMode==='single'&&this.zoom>1;
+            const wasEnabled=container.classList.contains('wide-pan');
+            container.classList.toggle('wide-pan',enabled);
+            if(enabled&&!wasEnabled){
+                viewer.scrollLeft=Math.max(0,(viewer.scrollWidth-viewer.clientWidth)/2);
+            }else if(!enabled&&wasEnabled){
+                viewer.scrollLeft=0;
+            }
+        },
+
         async renderPage(num){
             if(!this.pdfDoc)return;
             if(this._renderTask){try{this._renderTask.cancel();}catch(e){}this._renderTask=null;}
@@ -800,6 +827,7 @@ const $=s=>document.querySelector(s);
                 const container=$('#pdfCanvasContainer');
                 canvas.style.width=container.style.width=cached.cssWidth+'px';
                 canvas.style.height=container.style.height=cached.cssHeight+'px';
+                this.updateWidePan(container);
                 canvas.style.imageRendering='auto';
                 this.renderAnnotations();
                 await this.renderPdfLinks(num);
@@ -832,6 +860,7 @@ const $=s=>document.querySelector(s);
                 const container=$('#pdfCanvasContainer');
                 container.style.width=vp.width+'px';
                 container.style.height=vp.height+'px';
+                this.updateWidePan(container);
 
                 this._pageCache[key]=offscreen;
 
@@ -1229,6 +1258,7 @@ const $=s=>document.querySelector(s);
             if(this._renderTask){try{this._renderTask.cancel();}catch(e){}this._renderTask=null;}
             const viewer=$('#pdfViewer');
             if(!this._singlePageContainer)this._singlePageContainer=$('#pdfCanvasContainer');
+            if(mode!=='single'&&this._singlePageContainer)this._singlePageContainer.classList.remove('wide-pan');
             this.viewMode=mode;
             $$('.view-btn').forEach(b=>b.classList.remove('active'));
             if(mode==='single')$('#btnViewSingle').classList.add('active');
