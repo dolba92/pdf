@@ -427,6 +427,7 @@ const $=s=>document.querySelector(s);
             let startX,startY,swiping=false;
             let pinchZooming=false;
             let pinchScale=1;
+            let horizontalPan=false;
             const container=$('#pdfCanvasContainer');
 
             el.addEventListener('touchstart',e=>{
@@ -442,7 +443,8 @@ const $=s=>document.querySelector(s);
                 }else if(e.touches.length===1){
                     startX=e.touches[0].clientX;
                     startY=e.touches[0].clientY;
-                    swiping=true;
+                    horizontalPan=el.scrollWidth>el.clientWidth+2;
+                    swiping=!horizontalPan&&!self.editMode;
                 }
             },{passive:true});
 
@@ -469,7 +471,7 @@ const $=s=>document.querySelector(s);
                     const finalZoom=Math.max(0.25,Math.min(5,self.touchStartZoom*pinchScale));
                     self.setZoom(finalZoom);
                 }
-                if(swiping&&e.changedTouches.length===1&&(e.touches.length===0)){
+                if(swiping&&!horizontalPan&&el.scrollWidth<=el.clientWidth+2&&e.changedTouches.length===1&&(e.touches.length===0)){
                     const dx=e.changedTouches[0].clientX-startX;
                     const dy=e.changedTouches[0].clientY-startY;
                     if(Math.abs(dx)>80&&Math.abs(dy)<60){
@@ -579,6 +581,12 @@ const $=s=>document.querySelector(s);
                 const style=document.createElement('style');
                 style.id='mousePanStyles';
                 style.textContent=`
+                    #pdfViewer {
+                        min-width: 0;
+                        min-height: 0;
+                        overflow: auto;
+                        justify-content: flex-start;
+                    }
                     #pdfCanvasContainer {
                         position: relative;
                         flex: none;
@@ -1187,7 +1195,7 @@ const $=s=>document.querySelector(s);
             viewer.style.alignItems='flex-start';
             viewer.style.overflow='auto';
             const spread=document.createElement('div');
-            spread.style.cssText='display:flex;gap:12px;width:max-content;margin:16px auto;align-items:flex-start';
+            spread.style.cssText='display:flex;flex:none;gap:12px;width:max-content;margin:16px auto;align-items:flex-start';
             viewer.appendChild(spread);
             for(let i=this.currentPage;i<=Math.min(this.totalPages,this.currentPage+1);i++){
                 if(token!==this._viewRenderToken||this.viewMode!=='double')return;
@@ -1229,10 +1237,10 @@ const $=s=>document.querySelector(s);
             if(mode==='single'){
                 viewer.replaceChildren(this._singlePageContainer);
                 viewer.style.display='flex';
-                viewer.style.justifyContent='center';
+                viewer.style.justifyContent='flex-start';
                 viewer.style.alignItems='';
                 viewer.style.overflowY='auto';
-                viewer.style.overflowX='hidden';
+                viewer.style.overflowX='auto';
                 this.renderPage(this.currentPage);
             }else if(mode==='double'){
                 this.renderDouble();
